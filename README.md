@@ -15,19 +15,23 @@
 Epic Games API → parse_games → save_games → PostgreSQL (public.games)
 ```
 
-## Вимоги
-
-- Windows із Docker Desktop та увімкненим WSL 2, або Linux із Docker Engine.
-- Docker Compose v2.
-- Для редагування коду можна відкрити цю папку в PyCharm.
-
 ## Запуск
 
-У PowerShell або терміналі PyCharm перейдіть до папки `airflow-docker` і запустіть:
+Потрібні Docker Compose та запущений Docker Desktop. Створи локальний `.env` зі зразка:
 
 ```powershell
-docker compose up -d
+Copy-Item .env.example .env
 ```
+
+Заповни в `.env` усі значення `PASTE_...` і `REPLACE_...`. Для `FERNET_KEY` згенеруй ключ командою з коментаря в `.env.example`. Не додавай `.env` до Git і не видаляй його, якщо в Docker volumes уже є дані.
+
+Збери образ Airflow та запусти сервіси:
+
+```powershell
+docker compose up -d --build
+```
+
+Бібліотеки парсера перелічені в кореневому `requirements.txt`; Dockerfile встановить їх в образ Airflow із сумісними обмеженнями версій. Окремо встановлювати їх у Windows Python для DAG не потрібно. Для запуску парсера без Docker встанови залежності локально командою `python -m pip install -r requirements.txt`.
 
 Перевірити стан контейнерів:
 
@@ -35,7 +39,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Airflow доступний за адресою [http://localhost:8080](http://localhost:8080). У стандартному локальному Compose-файлі облікові дані Airflow — `airflow` / `airflow`, якщо їх не змінювали.
+Airflow доступний за адресою [http://localhost:8080](http://localhost:8080). Ім'я та пароль першого локального користувача задаються у `.env` змінними `AIRFLOW_ADMIN_USERNAME` і `AIRFLOW_ADMIN_PASSWORD`.
 
 Щоб зупинити сервіси, зберігши дані у Docker volumes:
 
@@ -49,19 +53,17 @@ docker compose stop
 docker compose start
 ```
 
-## Підготовка таблиці ігор
+## Створення таблиці ігор
 
-Якщо таблиця ще не створена, виконайте з кореня проєкту в PowerShell:
+Після першого запуску контейнерів створи таблицю командою з кореня проєкту в PowerShell:
 
 ```powershell
 Get-Content -Raw .\sql\001_create_games.sql | docker compose exec -T games-postgres psql -U games -d epic_games
 ```
 
-Схема містить `epic_id` як первинний ключ. DAG виконує `UPSERT`: повторне завантаження тієї самої гри оновлює її дані, а не створює дублікат.
-
 ## Підключення Airflow до PostgreSQL з іграми
 
-У Airflow має бути Connection з такими параметрами:
+Для Airflow автоматично налаштовується Connection із такими параметрами:
 
 | Поле | Значення |
 |---|---|
@@ -70,12 +72,13 @@ Get-Content -Raw .\sql\001_create_games.sql | docker compose exec -T games-postg
 | Host | `games-postgres` |
 | Database | `epic_games` |
 | Login | `games` |
-| Password | значення `POSTGRES_PASSWORD` із локального `.games-postgres.env` |
+| Password | значення `GAMES_POSTGRES_PASSWORD` із локального `.env` |
 | Port | `5432` |
 
-Створіть або перевірте його в Airflow UI у розділі **Admin → Connections**. Файл `.games-postgres.env` містить локальний пароль і не додається до Git.
+Connection `games_postgres` автоматично формується з `.env` для Airflow через Compose. Його не потрібно створювати вручну в UI; env-з'єднання може не відображатися у списку **Admin → Connections**. Пароль бази зберігається у `.env` в одному місці.
 
-Для підключення клієнта баз даних на комп'ютері використовуйте `localhost:5433`, базу `epic_games`, користувача `games` і той самий пароль. Усередині мережі Compose контейнери мають підключатися за адресою `games-postgres:5432`.
+Для підключення клієнта баз даних на комп'ютері використовуйте `localhost:5433`, базу `epic_games`, користувача `games` і той самий пароль.
+В середині мережі Compose контейнери мають підключатися за адресою `games-postgres:5432`.
 
 ## DAG і розклад
 
@@ -87,26 +90,3 @@ DAG `epic_free_games` складається з двох задач:
 Розклад — **щочетверга о 20:00 за київським часом**. Для негайного запуску відкрийте DAG у Airflow UI та натисніть **Trigger**. Новий DAG за замовчуванням може бути призупинений; увімкніть перемикач DAG у UI, щоб Airflow запускав його за розкладом.
 
 SQL-файл `002_insert_games.sql` містить `%s` як параметри запиту psycopg. Його призначено для виконання з Python-коду DAG; не запускайте цей файл окремо в SQL-консолі без значень параметрів.
-
-## Структура
-
-```text
-.
-├── dags/
-│   ├── epic_free_games_dag.py
-│   └── epic-games-parser/
-│       ├── parser/                 # отримання та розбір пропозицій Epic Games
-│       ├── app_logging/            # логування парсера
-│       ├── main.py                 # запуск парсера як звичайного Python-модуля
-│       └── airflow_export.py       # JSON-адаптер для Airflow XCom
-├── sql/
-│   ├── 001_create_games.sql        # створення таблиці
-│   └── 002_insert_games.sql        # параметризований INSERT/UPSERT
-├── docker-compose.yaml
-├── .env                            # локальні налаштування Airflow, не в Git
-└── .games-postgres.env             # пароль PostgreSQL, не в Git
-```
-
-## Налаштування безпеки
-
-Цей Compose-файл призначений для локального навчання. Не публікуйте `.env` або `.games-postgres.env`; не використовуйте стандартні паролі чи локальну конфігурацію як налаштування виробничого середовища.
