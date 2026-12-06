@@ -1,0 +1,6 @@
+.env
+.games-postgres.env
+logs/
+**/__pycache__/
+.idea/
+config/airflow.cfg
